@@ -10,6 +10,8 @@ export interface RowChange {
     label: string;
     /** Human-readable list of what differs (modified rows) */
     details: string[];
+    /** Added rows only: the loaded option this row was renumbered from (saved as a new option plus a delete) */
+    renumberedFrom?: number;
 }
 
 export interface ChangeSet {
@@ -26,6 +28,8 @@ export interface ChangeSet {
 export const EMPTY_CHANGE_SET: ChangeSet = { changes: [], orderChanged: false, added: 0, modified: 0, removed: 0, propertyDetails: [] };
 
 type LanguageName = (languageCode: number) => string;
+/** Name of a Status value, for status reasons */
+type StateName = (stateCode: number) => string;
 
 function rowLabel(row: OptionDraftRow, defaultLanguageCode: number): string {
     const entry = row.labels.find((l) => l.languageCode === defaultLanguageCode && l.label.trim()) ?? row.labels.find((l) => l.label.trim());
@@ -43,7 +47,7 @@ function meaningfulLabels(row: OptionDraftRow): Map<number, { label: string; des
     return map;
 }
 
-function describeDifferences(baseline: OptionDraftRow, current: OptionDraftRow, languageName: LanguageName): string[] {
+function describeDifferences(baseline: OptionDraftRow, current: OptionDraftRow, languageName: LanguageName, stateName: StateName): string[] {
     const details: string[] = [];
     const before = meaningfulLabels(baseline);
     const after = meaningfulLabels(current);
@@ -69,6 +73,10 @@ function describeDifferences(baseline: OptionDraftRow, current: OptionDraftRow, 
 
     if (!!baseline.hidden !== !!current.hidden) details.push(`Hidden: ${baseline.hidden ? "yes" : "no"} → ${current.hidden ? "yes" : "no"}`);
 
+    if (baseline.stateCode !== undefined && current.stateCode !== undefined && baseline.stateCode !== current.stateCode) {
+        details.push(`Status: ${stateName(baseline.stateCode)} → ${stateName(current.stateCode)}`);
+    }
+
     if (baseline.defaultStatusCode !== current.defaultStatusCode) details.push(`Default status reason value: ${baseline.defaultStatusCode ?? "none"} → ${current.defaultStatusCode ?? "none"}`);
 
     return details;
@@ -78,11 +86,18 @@ function describeDifferences(baseline: OptionDraftRow, current: OptionDraftRow, 
  * Compares the grid with the rows as loaded from Dataverse. Rows are matched by option value because that is
  * what identifies an option in Dataverse (and what the save uses to decide between update and insert).
  */
-export function computeChangeSet(rows: readonly OptionDraftRow[], baseline: readonly OptionDraftRow[], defaultLanguageCode: number, languageName: LanguageName = String): ChangeSet {
+export function computeChangeSet(
+    rows: readonly OptionDraftRow[],
+    baseline: readonly OptionDraftRow[],
+    defaultLanguageCode: number,
+    languageName: LanguageName = String,
+    stateName: StateName = String
+): ChangeSet {
     const baselineByValue = new Map<number, OptionDraftRow>();
     for (const row of baseline) {
         if (row.optionValue !== undefined) baselineByValue.set(row.optionValue, row);
     }
+    const baselineById = new Map(baseline.map((row) => [row.rowId, row]));
 
     const changes: RowChange[] = [];
     const presentValues = new Set<number>();
@@ -92,7 +107,14 @@ export function computeChangeSet(rows: readonly OptionDraftRow[], baseline: read
     for (const row of rows) {
         const existing = row.optionValue !== undefined ? baselineByValue.get(row.optionValue) : undefined;
         if (!existing) {
-            changes.push({ kind: "added", rowId: row.rowId, optionValue: row.optionValue, label: rowLabel(row, defaultLanguageCode), details: [] });
+            // A loaded row given an unused value: Dataverse can't renumber, so it becomes a new option and the old one is deleted
+            const renumberedFrom = baselineById.get(row.rowId)?.optionValue;
+            const change: RowChange = { kind: "added", rowId: row.rowId, optionValue: row.optionValue, label: rowLabel(row, defaultLanguageCode), details: [] };
+            if (renumberedFrom !== undefined) {
+                change.renumberedFrom = renumberedFrom;
+                change.details.push(`Value: ${renumberedFrom} → ${row.optionValue ?? "assigned on save"}. Saved as a new option, and option ${renumberedFrom} is deleted.`);
+            }
+            changes.push(change);
             const key = `new:${row.rowId}`;
             addedKeys.push(key);
             currentKeys.push(key);
@@ -101,7 +123,7 @@ export function computeChangeSet(rows: readonly OptionDraftRow[], baseline: read
 
         presentValues.add(existing.optionValue as number);
         currentKeys.push(`v:${existing.optionValue}`);
-        const details = describeDifferences(existing, row, languageName);
+        const details = describeDifferences(existing, row, languageName, stateName);
         if (details.length > 0) {
             changes.push({ kind: "modified", rowId: row.rowId, optionValue: row.optionValue, label: rowLabel(row, defaultLanguageCode), details });
         }

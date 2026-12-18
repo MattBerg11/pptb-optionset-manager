@@ -10,11 +10,10 @@ interface UseMetadataDataOptions {
     refreshSignal?: number;
     /** Change this to reload the global option set list (after one is created or deleted) */
     globalOptionSetsVersion?: number;
-    onSelectionChange: (partial: Partial<MetadataSelection>) => void;
     onRefresh?: () => void;
 }
 
-export function useMetadataData({ metadataService, scope, selection, refreshSignal, globalOptionSetsVersion, onSelectionChange, onRefresh }: UseMetadataDataOptions) {
+export function useMetadataData({ metadataService, scope, selection, refreshSignal, globalOptionSetsVersion, onRefresh }: UseMetadataDataOptions) {
     const [publishers, setPublishers] = useState<Publisher[]>([]);
     const [solutions, setSolutions] = useState<Solution[]>([]);
     const [entities, setEntities] = useState<Entity[]>([]);
@@ -149,36 +148,31 @@ export function useMetadataData({ metadataService, scope, selection, refreshSign
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [metadataService]);
 
-    const onSelectionChangeRef = useRef(onSelectionChange);
-    onSelectionChangeRef.current = onSelectionChange;
     const onRefreshRef = useRef(onRefresh);
     onRefreshRef.current = onRefresh;
+    const selectionRef = useRef(selection);
+    selectionRef.current = selection;
+    const loadAllEntitiesClickedRef = useRef(loadAllEntitiesClicked);
+    loadAllEntitiesClickedRef.current = loadAllEntitiesClicked;
+    const solutionsRef = useRef(solutions);
+    solutionsRef.current = solutions;
 
+    // Reloads every list from Dataverse and keeps what is selected, so the open option set and its draft are untouched.
     const handleRefresh = useCallback((): void => {
+        const current = selectionRef.current;
         metadataService.clearCache();
-        onSelectionChangeRef.current({
-            publisherId: null,
-            publisherName: null,
-            publisherPrefix: null,
-            optionValuePrefix: null,
-            solutionId: null,
-            solutionName: null,
-            solutionUniqueName: null,
-            entityLogicalName: null,
-            entityDisplayName: null,
-            attributeLogicalName: null,
-            attributeDisplayName: null,
-            attributeSchemaName: null,
-            selectedGlobalOptionSetName: null,
-        });
-        setSolutions([]);
-        setEntities([]);
-        setAttributes([]);
-        setGlobalOptionSets([]);
         clearAllErrors();
         onRefreshRef.current?.();
         void loadPublishers();
-    }, [metadataService, loadPublishers]);
+        if (current.publisherId) void loadSolutions(current.publisherId);
+        if (scope === "global") void loadGlobalOptionSets();
+        if (scope === "local") {
+            const solutionName = solutionsRef.current.find((s) => s.solutionId === current.solutionId)?.uniqueName;
+            if (solutionName) void loadEntities(solutionName);
+            else if (!current.solutionId && loadAllEntitiesClickedRef.current) void loadAllEntities();
+            if (current.entityLogicalName) void loadAttributes(current.entityLogicalName);
+        }
+    }, [metadataService, scope, loadPublishers, loadSolutions, loadGlobalOptionSets, loadEntities, loadAllEntities, loadAttributes]);
 
     // Load publishers on mount / service change
     useEffect(() => {
@@ -194,18 +188,19 @@ export function useMetadataData({ metadataService, scope, selection, refreshSign
         }
     }, [selection.publisherId, loadSolutions]);
 
-    // Load entities when solution changes (local scope only)
+    // Load entities when solution changes (local scope only). Keyed on the solution's name rather than the solutions
+    // array, so a refresh that reloads the same solutions doesn't clear a "Load all entities" list.
+    const selectedSolutionName = solutions.find((s) => s.solutionId === selection.solutionId)?.uniqueName;
     useEffect(() => {
         if (scope === "local" && selection.solutionId) {
-            const solutionName = solutions.find((s) => s.solutionId === selection.solutionId)?.uniqueName;
-            if (solutionName) {
-                void loadEntities(solutionName);
+            if (selectedSolutionName) {
+                void loadEntities(selectedSolutionName);
             }
         } else {
             setEntities([]);
             setLoadAllEntitiesClicked(false);
         }
-    }, [scope, selection.solutionId, solutions, loadEntities]);
+    }, [scope, selection.solutionId, selectedSolutionName, loadEntities]);
 
     // Load attributes when entity changes (local scope only)
     useEffect(() => {

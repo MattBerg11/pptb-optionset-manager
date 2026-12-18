@@ -4,6 +4,7 @@ import { isStateColumn, isStatusColumn } from "../models/optionSetModels";
 import type { OptionDraftRow, OptionSetDraft, OptionSetOperationResult, OptionSetProperties, SaveStepReporter } from "../models/optionSetModels";
 import { changedProperties } from "../utils/changeSet";
 import { globalOptionSetPath, toLogicalName } from "../utils/deriveEntityName";
+import { findStatusChanges, findValueOwnerConflicts } from "../utils/loadedOptionGuards";
 import { assignOptionValues } from "../utils/optionValues";
 
 // Returns a plain serializable Label object; avoids non-cloneable PPTB-internal objects from buildLabel().
@@ -232,6 +233,31 @@ export async function upsertOptionSet(
         }
     };
 
+    // Rows are matched to Dataverse options by value. Stop before any write if that would put a row's changes on
+    // a different option, or move a status reason to another Status (Dataverse would silently keep the old one).
+    if (draft.operation === "update" && baselineRows.length > 0) {
+        const nameOf = (row: OptionDraftRow): string => `"${rowLabelFor(row, draft.defaultLanguageCode) || "unnamed"}" (${row.optionValue})`;
+        const conflicts = findValueOwnerConflicts(draft.rows, baselineRows);
+        if (conflicts.length > 0) {
+            const first = conflicts[0];
+            throw new OptionSetOperationError(
+                `Nothing was saved: ${nameOf(first.owner)} is already in use, so the save would overwrite it.${conflicts.length > 1 ? ` (${conflicts.length - 1} more)` : ""}`,
+                "UpdateOptionValue"
+            );
+        }
+        const statusChanges = isStatusColumn(draft) ? findStatusChanges(draft.rows, baselineRows) : [];
+        if (statusChanges.length > 0) {
+            const first = statusChanges[0];
+            const more = statusChanges.length > 1 ? ` (${statusChanges.length - 1} more)` : "";
+            throw new OptionSetOperationError(
+                first.reusesValue
+                    ? `Nothing was saved: ${nameOf(first.loaded)} is still in use as a status reason under another Status.${more}`
+                    : `Nothing was saved: ${nameOf(first.loaded)} can't be moved to another Status. Dataverse can't change the Status of an existing status reason.${more}`,
+                "UpdateOptionValue"
+            );
+        }
+    }
+
     // Rows without a value get one from the publisher's range; if the prefix is unknown Dataverse assigns it.
     const assignedValues = assignOptionValues(draft.rows, draft.optionValuePrefix, persisted);
 
@@ -311,6 +337,10 @@ export async function upsertOptionSet(
                 else if (cleared.externalValue) params.ExternalValue = "";
                 if (row.hidden !== undefined) params.IsHidden = row.hidden;
             }
+            // A status reason is updated with UpdateOptionValue, which takes IsHidden. Sent only when it changed,
+            // so a status reason whose Hidden flag wasn't touched gets the same request as before.
+            const statusHiddenChanged = isStatus && !!row.hidden !== !!baselineRow?.hidden;
+            if (isStatus && isPersistedRow && statusHiddenChanged) params.IsHidden = !!row.hidden;
             if (isState) {
                 if (row.defaultStatusCode !== baselineRow?.defaultStatusCode) params.DefaultStatusCode = row.defaultStatusCode;
             } else {
@@ -338,6 +368,23 @@ export async function upsertOptionSet(
                 created += 1;
                 if (finalValue !== undefined) insertedValues.push(finalValue);
                 operationRows.push({ rowId: row.rowId, optionValue: finalValue, status: "created", message: "Option created." });
+
+                // InsertStatusValue has no IsHidden, so a new hidden status reason is hidden with a second call.
+                // The reason exists by now: a failure here is a warning, since failing the row would make a retry insert it again.
+                if (isStatus && row.hidden) {
+                    const hiddenValue = finalValue;
+                    if (hiddenValue === undefined) {
+                        warnings.push(`"${rowName}" was created but not hidden: Dataverse didn't return its value. Hide it in the maker portal.`);
+                        return;
+                    }
+                    try {
+                        await runStep(`Hiding option "${rowName}"`, () =>
+                            window.dataverseAPI.updateOptionValue({ ...target, Value: hiddenValue, IsHidden: true, MergeLabels: true, ...(draft.solutionUniqueName ? { SolutionUniqueName: draft.solutionUniqueName } : {}) })
+                        );
+                    } catch (hideError) {
+                        warnings.push(`"${rowName}" was created but not hidden: ${normalizeError(hideError)}`);
+                    }
+                }
             };
             const update = async (): Promise<void> => {
                 // MergeLabels keeps languages missing from Label/Description, so a removed translation needs a full replace.

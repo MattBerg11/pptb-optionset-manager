@@ -454,3 +454,53 @@ describe("upsertOptionSet: Status (statecode) column", () => {
         expect(updateState().DefaultStatusCode).toBe(100000000);
     });
 });
+
+describe("upsertOptionSet: safety checks before any write", () => {
+    const a: OptionDraftRow = { rowId: "a", optionValue: 100, stateCode: 0, labels: [{ languageCode: EN, label: "Open" }] };
+    const b: OptionDraftRow = { rowId: "b", optionValue: 101, stateCode: 1, labels: [{ languageCode: EN, label: "Closed" }] };
+    const statusDraft = (rows: OptionDraftRow[]): OptionSetDraft => ({ ...draft(rows), scope: "local", entityLogicalName: "account", attributeLogicalName: "statuscode", attributeType: "Status" });
+    const nothingWritten = (): void => {
+        expect(api.updateOptionValue).not.toHaveBeenCalled();
+        expect(api.insertOptionValue).not.toHaveBeenCalled();
+        expect(api.deleteOptionValue).not.toHaveBeenCalled();
+        expect(api.execute).not.toHaveBeenCalled();
+    };
+
+    it("refuses swapped values, which would put each label on the other option", async () => {
+        const rows = [{ ...a, optionValue: 101 }, { ...b, optionValue: 100 }];
+        await expect(upsertOptionSet(statusDraft(rows), new Set(["a", "b"]), new Set([100, 101]), [a, b])).rejects.toThrow(/"Closed" \(101\) is already in use/);
+        nothingWritten();
+    });
+
+    it("refuses a status reason moved to another Status", async () => {
+        await expect(upsertOptionSet(statusDraft([{ ...a, stateCode: 1 }, b]), new Set(["a"]), new Set([100, 101]), [a, b])).rejects.toThrow(/another Status/);
+        nothingWritten();
+    });
+});
+
+describe("upsertOptionSet: Hidden on status reasons", () => {
+    const reason: OptionDraftRow = { rowId: "r1", optionValue: 1, stateCode: 0, hidden: false, labels: [{ languageCode: EN, label: "Active" }] };
+    const statusDraft = (rows: OptionDraftRow[]): OptionSetDraft => ({ ...draft(rows), scope: "local", entityLogicalName: "account", attributeLogicalName: "statuscode", attributeType: "Status" });
+
+    it("sends IsHidden on an existing reason when Hidden changed", async () => {
+        await upsertOptionSet(statusDraft([{ ...reason, hidden: true }]), new Set(["r1"]), new Set([1]), [reason]);
+        expect(updateParams()).toMatchObject({ Value: 1, IsHidden: true });
+    });
+
+    it("hides a new reason with UpdateOptionValue right after InsertStatusValue", async () => {
+        const added: OptionDraftRow = { rowId: "new", stateCode: 1, hidden: true, labels: [{ languageCode: EN, label: "Frozen" }] };
+        api.execute.mockResolvedValueOnce({ NewOptionValue: 100000000 } as never);
+        const result = await upsertOptionSet(statusDraft([reason, added]), new Set(["new"]), new Set([1]), [reason]);
+        expect(updateParams()).toMatchObject({ EntityLogicalName: "account", AttributeLogicalName: "statuscode", Value: 100000000, IsHidden: true, MergeLabels: true });
+        expect(result.summary.failed).toBe(0);
+    });
+
+    it("keeps the new reason as created and warns when hiding it fails", async () => {
+        const added: OptionDraftRow = { rowId: "new", stateCode: 1, hidden: true, labels: [{ languageCode: EN, label: "Frozen" }] };
+        api.execute.mockResolvedValueOnce({ NewOptionValue: 100000000 } as never);
+        api.updateOptionValue.mockRejectedValueOnce(new Error("nope"));
+        const result = await upsertOptionSet(statusDraft([reason, added]), new Set(["new"]), new Set([1]), [reason]);
+        expect(result.rows).toContainEqual(expect.objectContaining({ rowId: "new", status: "created" }));
+        expect(result.warnings).toContainEqual(expect.stringContaining("not hidden"));
+    });
+});

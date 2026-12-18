@@ -5,11 +5,13 @@ interface OptionMetadataPopoverProps {
     styles: Record<string, string>;
     externalKey: string | undefined;
     hidden: boolean | undefined;
+    /** Off for status reasons: only their Hidden flag is edited here */
+    showExternalValue?: boolean;
     onExternalKeyChange: (value: string) => void;
     onHiddenChange: (value: boolean) => void;
 }
 
-export function OptionMetadataPopover({ styles, externalKey, hidden, onExternalKeyChange, onHiddenChange }: OptionMetadataPopoverProps): JSX.Element {
+export function OptionMetadataPopover({ styles, externalKey, hidden, showExternalValue = true, onExternalKeyChange, onHiddenChange }: OptionMetadataPopoverProps): JSX.Element {
     return (
         <Popover positioning={{ position: "below", align: "start" }}>
             <PopoverTrigger disableButtonEnhancement>
@@ -17,9 +19,11 @@ export function OptionMetadataPopover({ styles, externalKey, hidden, onExternalK
             </PopoverTrigger>
             <PopoverSurface className={styles.metadataPopover}>
                 <Checkbox label="Hidden" checked={!!hidden} onChange={(_, data) => onHiddenChange(!!data.checked)} />
-                <Field label="External value" className={styles.metadataField}>
-                    <Input id="option-external-value" size="small" placeholder="External value" value={externalKey ?? ""} onChange={(_, data) => onExternalKeyChange(data.value)} />
-                </Field>
+                {showExternalValue && (
+                    <Field label="External value" className={styles.metadataField}>
+                        <Input id="option-external-value" size="small" placeholder="External value" value={externalKey ?? ""} onChange={(_, data) => onExternalKeyChange(data.value)} />
+                    </Field>
+                )}
             </PopoverSurface>
         </Popover>
     );

@@ -1,5 +1,5 @@
 import { Button, Spinner, Tooltip, makeStyles, tokens } from "@fluentui/react-components";
-import { PlugDisconnectedRegular } from "@fluentui/react-icons";
+import { ArrowSyncRegular, PlugDisconnectedRegular } from "@fluentui/react-icons";
 import type ToolBoxAPI from "@pptb/types/toolboxAPI";
 import { useState } from "react";
 import type { DataverseMetadataService } from "../../services/dataverseMetadataService";
@@ -133,8 +133,6 @@ export interface SidebarPanelProps {
     validationIssues: ValidationIssue[];
     onIssueClick: (issue: ValidationIssue) => void;
 
-    // Metadata refresh signal from action bar
-    refreshMetadataSignal: number;
     // Bumped when option sets are created / deleted so the picker reloads
     globalOptionSetsVersion: number;
 }
@@ -173,9 +171,10 @@ export function SidebarPanel(props: SidebarPanelProps): JSX.Element {
         onLocalChoiceLoaded,
         validationIssues,
         onIssueClick,
-        refreshMetadataSignal,
         globalOptionSetsVersion,
     } = props;
+    // Bumped by the refresh button: reloads the sidebar's lists and keeps its selections and the open option set
+    const [refreshMetadataSignal, setRefreshMetadataSignal] = useState(0);
 
     // Sidebar modes: idle (nothing open) → pick an existing set or press New; creating (New pressed) → author a new set;
     // editing (existing set loaded) → properties are shown and the picker stays available to switch sets.
@@ -221,6 +220,11 @@ export function SidebarPanel(props: SidebarPanelProps): JSX.Element {
                         <ScopeSelector scope={draft.scope} onGlobalSelect={() => handleScopeSelect("global")} onLocalSelect={() => handleScopeSelect("local")} />
 
                         <div className={styles.actionRow}>
+                            {connection && !settingsLoading && (
+                                <Tooltip content="Refresh lists (publishers, solutions, tables, columns, option sets). Keeps your selections." relationship="description">
+                                    <Button appearance="subtle" size="small" icon={<ArrowSyncRegular />} onClick={() => setRefreshMetadataSignal((s) => s + 1)} aria-label="Refresh metadata" />
+                                </Tooltip>
+                            )}
                             {isGridActive && (
                                 <Tooltip content={hasUnsavedChanges ? "Discard unsaved changes and close this option set" : "Close this option set"} relationship="description">
                                     <Button appearance="secondary" size="small" onClick={() => runOrConfirm({ type: "reset" })}>
@@ -296,6 +300,7 @@ export function SidebarPanel(props: SidebarPanelProps): JSX.Element {
                 title={pendingAction ? CONFIRM_COPY[pendingAction.type].title : ""}
                 message={pendingAction ? CONFIRM_COPY[pendingAction.type].message : ""}
                 confirmLabel={pendingAction ? CONFIRM_COPY[pendingAction.type].confirmLabel : "Confirm"}
+                confirmIntent="danger"
                 cancelLabel="Cancel"
                 onConfirm={() => {
                     if (pendingAction) performAction(pendingAction);

@@ -2,7 +2,7 @@ import { Button, FluentProvider, Tooltip, makeStyles, tokens } from "@fluentui/r
 import { ArrowImportRegular, OpenRegular } from "@fluentui/react-icons";
 import { useCallback, useMemo, useState } from "react";
 import { DataverseMetadataService } from "../services/dataverseMetadataService";
-import { EmptyState } from "../components/shared";
+import { ConfirmDialog, EmptyState } from "../components/shared";
 import { ActionBar, StatusBar, TabNavigation } from "../components/editor";
 import { BuilderTab } from "../components/editor";
 import { CodeTab, CodeTabActions, type CodeFormat } from "../components/editor/CodeTab";
@@ -303,6 +303,8 @@ export function App(): JSX.Element {
     const [reviewOpen, setReviewOpen] = useState(false);
     // An existing option set with nothing changed has nothing to save
     const nothingToSave = state.draft.operation === "update" && !state.hasUnsavedChanges;
+    // The primary button marks the next step: Validate until it has run, then Save (neither while no option set is open)
+    const validateIsNext = isGridActive && !hasValidated && !nothingToSave;
     const { handleSave } = saveLoadHook.handlers;
     // Every save goes through the review: PPTB policy requires a preview and confirmation before schema changes
     const handleSaveClick = useCallback(() => {
@@ -381,7 +383,7 @@ export function App(): JSX.Element {
             key: "validate",
             alignEnd: true,
             element: (
-                <Button key="validate" size="small" onClick={handleValidate}>
+                <Button key="validate" appearance={validateIsNext ? "primary" : "secondary"} size="small" onClick={handleValidate}>
                     Validate
                 </Button>
             ),
@@ -393,7 +395,7 @@ export function App(): JSX.Element {
             element: (
                 <Tooltip key="save" content={!saveLoadHook.computed.canSave ? saveLoadHook.computed.saveTooltip : nothingToSave ? "No changes to publish" : !hasValidated ? "Validate before publishing" : saveLoadHook.computed.saveTooltip} relationship="description">
                     {/* disabledFocusable keeps hover and focus, so the tooltip can say why the button is off */}
-                    <Button appearance="primary" size="small" onClick={handleSaveClick} disabledFocusable={saveLoadHook.computed.saveButtonDisabled || nothingToSave || !hasValidated}>
+                    <Button appearance={hasValidated ? "primary" : "secondary"} size="small" onClick={handleSaveClick} disabledFocusable={saveLoadHook.computed.saveButtonDisabled || nothingToSave || !hasValidated}>
                         {saveLoadHook.computed.saveButtonLabel}
                     </Button>
                 </Tooltip>
@@ -417,6 +419,7 @@ export function App(): JSX.Element {
         handleSaveClick,
         nothingToSave,
         hasValidated,
+        validateIsNext,
         saveLoadHook.computed.canSave,
     ]);
 
@@ -517,8 +520,18 @@ export function App(): JSX.Element {
         [hasValidated, displayNameDirty, state.issues]
     );
 
-    const [refreshMetadataSignal, setRefreshMetadataSignal] = useState(0);
-    const handleRefreshMetadata = useCallback(() => setRefreshMetadataSignal((s) => s + 1), []);
+    // Top Reload: re-reads the open option set into the grid. Asks first when that discards edits.
+    const [reloadConfirmOpen, setReloadConfirmOpen] = useState(false);
+    const { handleReload } = saveLoadHook.handlers;
+    const reloadDisabled = state.draft.operation !== "update" || !connection || saveLoadHook.state.status === "saving" || saveLoadHook.state.status === "loading";
+    const handleReloadClick = useCallback(() => {
+        if (state.hasUnsavedChanges) setReloadConfirmOpen(true);
+        else void handleReload();
+    }, [handleReload, state.hasUnsavedChanges]);
+    const handleReloadConfirm = useCallback(() => {
+        setReloadConfirmOpen(false);
+        void handleReload();
+    }, [handleReload]);
 
     return (
         <FluentProvider theme={theme}>
@@ -550,14 +563,13 @@ export function App(): JSX.Element {
                                 document.getElementById(`row-${issue.rowId}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
                             }
                         }}
-                        refreshMetadataSignal={refreshMetadataSignal}
                         globalOptionSetsVersion={globalOptionSetsVersion}
                     />
 
                     <main className={styles.main} aria-label="Option set editor">
                         <TabNavigation activeTab={activeTab} onTabChange={setActiveTab} onOpenSettings={openSettings} />
 
-                        <ActionBar actionButtons={actionButtons} onRefreshMetadata={handleRefreshMetadata} />
+                        <ActionBar actionButtons={actionButtons} onReloadOptionSet={handleReloadClick} reloadDisabled={reloadDisabled} />
 
                         <div className={styles.tabContent}>
                             {isGridActive ? (
@@ -632,6 +644,17 @@ export function App(): JSX.Element {
                     onRevertProperties={actions.revertProperties}
                     onConfirm={handleReviewConfirm}
                     onCancel={() => setReviewOpen(false)}
+                />
+
+                <ConfirmDialog
+                    open={reloadConfirmOpen}
+                    title="Reload option set"
+                    message={`Reload "${state.draft.displayName || state.draft.optionSetSchemaName}" from Dataverse? Your unsaved changes in the grid will be discarded.`}
+                    confirmLabel="Discard"
+                    confirmIntent="danger"
+                    cancelLabel="Cancel"
+                    onConfirm={handleReloadConfirm}
+                    onCancel={() => setReloadConfirmOpen(false)}
                 />
 
                 <SaveProgressDialog open={saveLoadHook.progress.open} finished={saveLoadHook.progress.finished} steps={saveLoadHook.progress.steps} onClose={saveLoadHook.handlers.closeProgress} />

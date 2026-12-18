@@ -148,13 +148,18 @@ export function useOptionSetBuilder(
 
     // Validate draft and generate issues/preview
     const issues = useMemo(
-        () => validateOptionSetDraft(draft, availableLanguageCodes, { validateBlankTranslationRows, loadedOptionValues }),
-        [draft, availableLanguageCodes, validateBlankTranslationRows, loadedOptionValues]
+        () => validateOptionSetDraft(draft, availableLanguageCodes, { validateBlankTranslationRows, loadedOptionValues, baselineRows }),
+        [draft, availableLanguageCodes, validateBlankTranslationRows, loadedOptionValues, baselineRows]
     );
     const preview = summarizeIssues(issues, draft.rows.length);
 
     const isLoadedSet = draft.operation === "update";
-    const changeSet = useMemo(() => computeChangeSet(draft.rows, isLoadedSet ? baselineRows : [], draft.defaultLanguageCode, languageName), [draft.rows, draft.defaultLanguageCode, baselineRows, isLoadedSet]);
+    const relatedOptions = draft.relatedOptions;
+    const stateName = useCallback((value: number): string => relatedOptions?.find((option) => option.value === value)?.label ?? String(value), [relatedOptions]);
+    const changeSet = useMemo(
+        () => computeChangeSet(draft.rows, isLoadedSet ? baselineRows : [], draft.defaultLanguageCode, languageName, stateName),
+        [draft.rows, draft.defaultLanguageCode, baselineRows, isLoadedSet, stateName]
+    );
     // Only a global set's own display name and description are saved; a local column's are read-only here
     const propertyDetails = useMemo(
         () => (isLoadedSet && draft.scope === "global" ? describePropertyChanges(baselineProperties, { displayName: draft.displayName, description: draft.description }) : []),
@@ -410,7 +415,8 @@ export function useOptionSetBuilder(
         setDraft((prev) => {
             const row = prev.rows.find((r) => r.rowId === rowId);
             if (!row) return prev;
-            const loaded = row.optionValue !== undefined ? baselineRef.current.find((b) => b.optionValue === row.optionValue) : undefined;
+            // The row's own loaded option first, so a renumbered row goes back to its old value instead of disappearing
+            const loaded = baselineRef.current.find((b) => b.rowId === rowId) ?? (row.optionValue !== undefined ? baselineRef.current.find((b) => b.optionValue === row.optionValue) : undefined);
             if (!loaded) return { ...prev, rows: prev.rows.filter((r) => r.rowId !== rowId) };
             return { ...prev, rows: prev.rows.map((r) => (r.rowId === rowId ? { ...loaded, rowId } : r)) };
         });
@@ -431,8 +437,11 @@ export function useOptionSetBuilder(
                     break;
                 }
             }
-            const rows = [...prev.rows];
-            rows.splice(insertAt, 0, baseline[baselineIndex]);
+            // The option's row may still be in the grid under a new value. That row becomes a plain new option,
+            // so the restored one keeps its identity and row ids stay unique.
+            const restored = baseline[baselineIndex];
+            const rows = prev.rows.map((r) => (r.rowId === restored.rowId ? { ...r, rowId: createRowId() } : r));
+            rows.splice(insertAt, 0, restored);
             return { ...prev, rows };
         });
     }, []);

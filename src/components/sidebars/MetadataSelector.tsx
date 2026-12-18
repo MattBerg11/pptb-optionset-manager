@@ -8,12 +8,6 @@
 import {
     Button,
     Combobox,
-    Dialog,
-    DialogActions,
-    DialogBody,
-    DialogContent,
-    DialogSurface,
-    DialogTitle,
     Dropdown,
     InfoLabel,
     makeStyles,
@@ -33,6 +27,7 @@ import type { MetadataSelection } from "../../models/metadataModels";
 import type { GlobalOptionSetDetail, LocalChoiceDetail, OptionSetOperation, OptionSetScope } from "../../models/optionSetModels";
 import { useMetadataData } from "../../hooks/useMetadataData";
 import { toLogicalName } from "../../utils/deriveEntityName";
+import { ConfirmDialog } from "../shared";
 
 const useStyles = makeStyles({
     root: {
@@ -155,7 +150,6 @@ export function MetadataSelector({
         selection,
         refreshSignal,
         globalOptionSetsVersion,
-        onSelectionChange,
         onRefresh: () => setOptionSetFilter(""),
     });
 
@@ -379,59 +373,27 @@ export function MetadataSelector({
 
     return (
         <div className={styles.root}>
-            <Dialog
+            <ConfirmDialog
                 open={confirmGlobalOptionSetChangeOpen}
-                onOpenChange={(_, data) => {
-                    setConfirmGlobalOptionSetChangeOpen(data.open);
-                    if (!data.open) {
-                        setPendingGlobalOptionSetName(null);
-                    }
+                title="Reload option set?"
+                message={`You have unsaved changes in this form. Loading ${pendingGlobalOptionSetName ?? "this option set"} will discard the current draft and reload the selected OptionSet values.`}
+                confirmLabel="Discard"
+                confirmIntent="danger"
+                onConfirm={confirmGlobalOptionSetChange}
+                onCancel={() => {
+                    setConfirmGlobalOptionSetChangeOpen(false);
+                    setPendingGlobalOptionSetName(null);
                 }}
-            >
-                <DialogSurface style={{ width: "min(28rem, calc(100vw - 2rem))" }}>
-                    <DialogBody>
-                        <DialogTitle>Reload option set?</DialogTitle>
-                        <DialogContent>
-                            You have unsaved changes in this form. Loading {pendingGlobalOptionSetName ?? "this option set"} will discard the current draft and reload the selected OptionSet values.
-                        </DialogContent>
-                        <DialogActions>
-                            <Button appearance="primary" onClick={confirmGlobalOptionSetChange}>
-                                Reload
-                            </Button>
-                            <Button
-                                appearance="secondary"
-                                onClick={() => {
-                                    setConfirmGlobalOptionSetChangeOpen(false);
-                                    setPendingGlobalOptionSetName(null);
-                                }}
-                            >
-                                Cancel
-                            </Button>
-                        </DialogActions>
-                    </DialogBody>
-                </DialogSurface>
-            </Dialog>
-            <Dialog
+            />
+            <ConfirmDialog
                 open={pendingLocalChange !== null}
-                onOpenChange={(_, data) => {
-                    if (!data.open) setPendingLocalChange(null);
-                }}
-            >
-                <DialogSurface style={{ width: "min(28rem, calc(100vw - 2rem))" }}>
-                    <DialogBody>
-                        <DialogTitle>Discard unsaved changes?</DialogTitle>
-                        <DialogContent>You have unsaved changes in this form. {pendingLocalChange?.message}</DialogContent>
-                        <DialogActions>
-                            <Button appearance="primary" onClick={confirmLocalChange}>
-                                Discard and switch
-                            </Button>
-                            <Button appearance="secondary" onClick={() => setPendingLocalChange(null)}>
-                                Cancel
-                            </Button>
-                        </DialogActions>
-                    </DialogBody>
-                </DialogSurface>
-            </Dialog>
+                title="Discard unsaved changes?"
+                message={`You have unsaved changes in this form. ${pendingLocalChange?.message ?? ""}`}
+                confirmLabel="Discard and switch"
+                confirmIntent="danger"
+                onConfirm={confirmLocalChange}
+                onCancel={() => setPendingLocalChange(null)}
+            />
 
             {scope === "global" ? (
                 <>

@@ -1,4 +1,4 @@
-import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, makeStyles, tokens } from "@fluentui/react-components";
+import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { WarningRegular } from "@fluentui/react-icons";
 import type { ReactNode } from "react";
 
@@ -18,11 +18,16 @@ const useStyles = makeStyles({
         maxWidth: "480px",
         width: "90vw",
     },
+    // Keeps labels such as "Discard and switch" on one line
+    confirmButton: {
+        whiteSpace: "nowrap",
+    },
     dangerButton: {
         backgroundColor: tokens.colorStatusDangerBackground3,
-        color: tokens.colorNeutralForegroundInverted,
-        ":hover": { backgroundColor: tokens.colorStatusDangerBackground3, opacity: 0.9 },
-        ":active": { backgroundColor: tokens.colorStatusDangerBackground3, opacity: 0.8 },
+        // White on red in both themes (colorNeutralForegroundInverted turns black in dark mode)
+        color: tokens.colorNeutralForegroundOnBrand,
+        ":hover": { backgroundColor: tokens.colorStatusDangerBackground3, color: tokens.colorNeutralForegroundOnBrand, opacity: 0.9 },
+        ":active": { backgroundColor: tokens.colorStatusDangerBackground3, color: tokens.colorNeutralForegroundOnBrand, opacity: 0.8 },
     },
 });
 
@@ -48,7 +53,7 @@ export function ConfirmDialog({
                         <Button
                             appearance={confirmIntent === "danger" ? "primary" : "secondary"}
                             icon={confirmIntent === "danger" ? <WarningRegular /> : undefined}
-                            className={confirmIntent === "danger" ? styles.dangerButton : undefined}
+                            className={mergeClasses(styles.confirmButton, confirmIntent === "danger" && styles.dangerButton)}
                             onClick={() => void onConfirm()}
                         >
                             {confirmLabel}

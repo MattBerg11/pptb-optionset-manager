@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import type { DataverseMetadataService } from "../services/dataverseMetadataService";
-import type { GlobalOptionSetDetail, LocalChoiceDetail, OperationResultRow, OptionDraftRow, OptionSetDraft, OptionSetProperties, SaveLoadState, SaveStep, ValidationIssue } from "../models/optionSetModels";
+import { isStatusColumn } from "../models/optionSetModels";
+import type { GlobalOptionSetDetail, LocalChoiceDetail, OperationResultRow, OptionDraftRow, OptionMetadata, OptionSetDraft, OptionSetProperties, SaveLoadState, SaveStep, ValidationIssue } from "../models/optionSetModels";
 import { upsertOptionSet } from "../services/dataverseOptionSetService";
 import type { ApplyDraftOptions } from "./useOptionSetBuilder";
 import { toLogicalName } from "../utils/deriveEntityName";
@@ -19,6 +20,8 @@ interface UseSaveLoadResult {
     progress: SaveProgress;
     handlers: {
         handleSave: () => Promise<void>;
+        /** Re-reads the open option set from Dataverse into the grid, discarding unsaved changes */
+        handleReload: () => Promise<void>;
         handleLoadConfirm: (detail: GlobalOptionSetDetail) => void;
         handleLocalChoiceConfirm: (detail: LocalChoiceDetail) => void;
         dismissSuccess: () => void;
@@ -63,14 +66,27 @@ function globalNameOf(draft: OptionSetDraft): string | undefined {
     return draft.scope === "global" ? draft.optionSetSchemaName : draft.globalOptionSetName;
 }
 
-async function fetchRemoteValues(draft: OptionSetDraft, metadataService: DataverseMetadataService): Promise<Set<number>> {
+async function fetchRemoteOptions(draft: OptionSetDraft, metadataService: DataverseMetadataService): Promise<OptionMetadata[]> {
     const globalName = globalNameOf(draft);
     if (globalName) {
         const detail = await metadataService.getGlobalOptionSetDetail(globalName);
-        return new Set(detail.Options.map((option) => option.Value));
+        return detail.Options;
     }
     const detail = await metadataService.getLocalChoiceOptions(draft.entityLogicalName, draft.attributeLogicalName, draft.displayName);
-    return new Set(detail.options.map((option) => option.Value));
+    return detail.options;
+}
+
+// Status reasons whose Status in Dataverse is not the one expected for their value
+function statusMismatches(expected: ReadonlyMap<number, number>, actual: readonly OptionDraftRow[]): OptionDraftRow[] {
+    return actual.filter((row) => row.optionValue !== undefined && row.stateCode !== undefined && expected.has(row.optionValue) && expected.get(row.optionValue) !== row.stateCode);
+}
+
+function stateCodesByValue(rows: readonly OptionDraftRow[]): Map<number, number> {
+    const map = new Map<number, number>();
+    for (const row of rows) {
+        if (row.optionValue !== undefined && row.stateCode !== undefined) map.set(row.optionValue, row.stateCode);
+    }
+    return map;
 }
 
 async function reloadDraft(draft: OptionSetDraft, metadataService: DataverseMetadataService): Promise<OptionSetDraft> {
@@ -191,9 +207,22 @@ export function useSaveLoad(
                 reportStep({ ...reloadStep, status: "done", detail: `${reloadedDraft.rows.length} options` });
                 actionsRef.current.applyDraft(reloadedDraft);
                 actionsRef.current.setApiSuccessRows(reloadedDraft.rows.filter((row) => row.optionValue !== undefined && !loadedOptionValues.has(row.optionValue)).map((row) => row.rowId));
-                const reloadMessage = `Saved and reloaded ${reloadedDraft.rows.length} options.${warningDetail}`;
+
+                // Every status reason should now be under the Status the grid showed for it
+                let statusWarning = "";
+                if (isStatusColumn(draft)) {
+                    const savedValues = new Map(result.rows.filter((r) => r.optionValue !== undefined).map((r) => [r.rowId, r.optionValue as number]));
+                    const expected = stateCodesByValue(draft.rows.map((row) => (row.optionValue === undefined && savedValues.has(row.rowId) ? { ...row, optionValue: savedValues.get(row.rowId) } : row)));
+                    const moved = statusMismatches(expected, reloadedDraft.rows);
+                    if (moved.length > 0) {
+                        statusWarning = ` Check the Status of value ${moved.map((row) => row.optionValue).join(", ")}: Dataverse has ${moved.length === 1 ? "it" : "them"} under a different Status than expected.`;
+                        reportStep({ id: "status-check", label: "Checking each status reason's Status", status: "failed", detail: statusWarning.trim() });
+                    }
+                }
+
+                const reloadMessage = `Saved and reloaded ${reloadedDraft.rows.length} options.${warningDetail}${statusWarning}`;
                 setState((prev) => ({ ...prev, successMessage: reloadMessage, loadedAt: new Date() }));
-                notify("Reloaded", reloadMessage, "success", 3000);
+                notify("Reloaded", reloadMessage, statusWarning ? "error" : "success", statusWarning ? 8000 : 3000);
             } catch (reloadError) {
                 console.warn("[SaveLoad] Post-save reload failed:", reloadError);
                 reportStep({ ...reloadStep, status: "failed", detail: reloadError instanceof Error ? reloadError.message : "Reload failed" });
@@ -241,7 +270,20 @@ export function useSaveLoad(
         // Comparing with the loaded values, not the grid, means adding or deleting rows locally is never mistaken for a conflict.
         if (draft.operation === "update" && loadedOptionValues.size > 0) {
             try {
-                const remoteValues = await fetchRemoteValues(draft, metadataService);
+                const remoteOptions = await fetchRemoteOptions(draft, metadataService);
+                const remoteValues = new Set(remoteOptions.map((option) => option.Value));
+                // The writes assume each status reason is still under the Status it was loaded with
+                if (isStatusColumn(draft)) {
+                    const moved = statusMismatches(stateCodesByValue(baselineRows), optionsToRows(remoteOptions));
+                    if (moved.length > 0) {
+                        failBeforeSave(
+                            `The Status of ${moved.length} status reason${moved.length === 1 ? "" : "s"} changed in Dataverse after "${name}" was loaded (value ${moved
+                                .map((row) => row.optionValue)
+                                .join(", ")}), so nothing was saved. Reload the option set and make your changes again.`
+                        );
+                        return;
+                    }
+                }
                 const addedRemotely = [...remoteValues].filter((value) => !loadedOptionValues.has(value)).length;
                 const removedRemotely = [...loadedOptionValues].filter((value) => !remoteValues.has(value)).length;
                 if (addedRemotely > 0 || removedRemotely > 0) {
@@ -258,7 +300,7 @@ export function useSaveLoad(
         }
 
         await doUpsert();
-    }, [canSave, connection, draft, loadedOptionValues, metadataService, doUpsert, failBeforeSave]);
+    }, [canSave, connection, draft, loadedOptionValues, baselineRows, metadataService, doUpsert, failBeforeSave]);
 
     const confirmOverwrite = useCallback(() => {
         setState((prev) => ({ ...prev, conflictDialog: { ...NO_CONFLICT } }));
@@ -310,6 +352,25 @@ export function useSaveLoad(
         },
         [actions, draft, notify]
     );
+
+    // Reads the open option set again and replaces the grid with it. The sidebar and its selections stay as they are.
+    const handleReload = useCallback(async () => {
+        if (draft.operation !== "update") return;
+        const name = draft.displayName || draft.optionSetSchemaName;
+        setState((prev) => ({ ...prev, status: "loading", error: null }));
+        try {
+            const reloadedDraft = await reloadDraft(draft, metadataService);
+            actionsRef.current.applyDraft(reloadedDraft);
+            loadedConnectionIdRef.current = connectionRef.current?.id ?? null;
+            setState((prev) => ({ ...prev, status: "success", error: null, successMessage: null, loadedAt: new Date() }));
+            notify("Reloaded", `Reloaded "${name}" with ${reloadedDraft.rows.length} options`, "success", 3000);
+        } catch (error) {
+            const errorMessage = error instanceof Error ? error.message : "Failed to reload the option set";
+            console.error("[SaveLoad] Reload failed:", error);
+            setState((prev) => ({ ...prev, status: "error", error: errorMessage, successMessage: null }));
+            notify("Reload Error", errorMessage, "error", 5000);
+        }
+    }, [draft, metadataService, notify]);
 
     const closeProgress = useCallback(() => setProgress(NO_PROGRESS), []);
 
@@ -384,7 +445,7 @@ export function useSaveLoad(
     return {
         state,
         progress,
-        handlers: { handleSave, handleLoadConfirm, handleLocalChoiceConfirm, dismissSuccess, dismissError, closeProgress, confirmOverwrite, cancelConflict },
+        handlers: { handleSave, handleReload, handleLoadConfirm, handleLocalChoiceConfirm, dismissSuccess, dismissError, closeProgress, confirmOverwrite, cancelConflict },
         computed: { canSave, saveButtonLabel, saveButtonDisabled, saveTooltip },
     };
 }

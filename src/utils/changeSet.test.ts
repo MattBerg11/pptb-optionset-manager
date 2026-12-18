@@ -45,3 +45,19 @@ describe("option set property changes", () => {
         ]);
     });
 });
+
+describe("status reasons and renumbered options in the change set", () => {
+    const reason = (rowId: string, optionValue: number, stateCode: number): OptionDraftRow => ({ rowId, optionValue, stateCode, labels: [{ languageCode: 1033, label: rowId }] });
+    const stateName = (value: number): string => (value === 0 ? "Active" : "Inactive");
+
+    it("names a Status change on a modified reason", () => {
+        const changeSet = computeChangeSet([reason("a", 1, 1)], [reason("a", 1, 0)], 1033, String, stateName);
+        expect(changeSet.changes[0]).toMatchObject({ kind: "modified", details: ["Status: Active → Inactive"] });
+    });
+
+    it("marks a loaded row moved to an unused value, so it isn't treated as a brand-new reason", () => {
+        const changeSet = computeChangeSet([reason("a", 5, 0)], [reason("a", 1, 0)], 1033);
+        expect(changeSet.changes).toContainEqual(expect.objectContaining({ kind: "added", rowId: "a", renumberedFrom: 1, details: [expect.stringContaining("option 1 is deleted")] }));
+        expect(changeSet.changes).toContainEqual(expect.objectContaining({ kind: "removed", optionValue: 1 }));
+    });
+});

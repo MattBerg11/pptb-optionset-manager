@@ -77,3 +77,61 @@ describe("validateOptionSetDraft: Status Reason column", () => {
         expect(issues.find((issue) => issue.code === "STATE_WITHOUT_REASON")?.message).toContain("Inactive");
     });
 });
+
+describe("validateOptionSetDraft: edits that would land on another loaded option", () => {
+    const relatedOptions = [
+        { value: 0, label: "Active" },
+        { value: 1, label: "Inactive" },
+    ];
+    const a = row("a", 100, { stateCode: 0 });
+    const b = row("b", 101, { stateCode: 1 });
+    const loadedStatus = (rows: OptionDraftRow[]): OptionSetDraft => draft({ ...local, attributeLogicalName: "statuscode", attributeType: "Status", relatedOptions, rows });
+    const check = (rows: OptionDraftRow[]) => validateOptionSetDraft(loadedStatus(rows), undefined, { baselineRows: [a, b] });
+
+    it("stops two loaded options from swapping values", () => {
+        const issues = check([{ ...a, optionValue: 101 }, { ...b, optionValue: 100 }]);
+        const taken = issues.filter((issue) => issue.code === "VALUE_BELONGS_TO_OTHER_OPTION");
+        expect(taken.map((issue) => issue.rowId).sort()).toEqual(["a", "b"]);
+        expect(taken[0]).toMatchObject({ severity: "error", fieldPath: expect.stringMatching(/optionValue$/) });
+    });
+
+    it("stops a loaded option from taking the value of a deleted one", () => {
+        const issues = check([{ ...b, optionValue: 100 }]);
+        expect(issues.find((issue) => issue.code === "VALUE_BELONGS_TO_OTHER_OPTION")).toMatchObject({
+            rowId: "b",
+            message: '"Option a" (100) is still in use until its delete is saved. Use another value, or save the delete first and then change this one.',
+        });
+    });
+
+    it("lets a new row reuse the value of a deleted option when its Status matches", () => {
+        const issues = check([b, row("new", 100, { stateCode: 0 })]);
+        expect(codes(issues, "error")).toEqual([]);
+    });
+
+    it("refuses a new row that reuses a deleted option's value under another Status", () => {
+        const issues = check([b, row("new", 100, { stateCode: 1 })]);
+        // One message for the row, not a second "value in use" one
+        expect(issues.filter((issue) => issue.rowId === "new")).toEqual([
+            expect.objectContaining({
+                code: "STATUS_CHANGE_NOT_SUPPORTED",
+                rowId: "new",
+                message: '"Option a" (100) is still in use as an Active status reason until its delete is saved. Use another value, or save the delete first and then add this one.',
+            }),
+        ]);
+    });
+
+    it("names a swapped option as already in use", () => {
+        const issues = check([{ ...a, optionValue: 101 }, { ...b, optionValue: 100 }]);
+        expect(issues.find((issue) => issue.rowId === "a")?.message).toBe('"Option b" (101) is already in use, so saving would overwrite it. Use an unused value, or drag rows to change their order.');
+    });
+
+    it("refuses a Status change on an existing reason, renumbered or not", () => {
+        expect(check([{ ...a, stateCode: 1 }, b]).find((issue) => issue.code === "STATUS_CHANGE_NOT_SUPPORTED")).toMatchObject({ rowId: "a", message: '"Option a" (100) is an Active status reason and can\'t be moved to Inactive. Dataverse can\'t change the Status of an existing status reason.' });
+        expect(check([{ ...a, optionValue: 105, stateCode: 1 }, b]).find((issue) => issue.code === "STATUS_CHANGE_NOT_SUPPORTED")?.rowId).toBe("a");
+    });
+
+    it("leaves duplicates to the duplicate check and allows a plain renumber to an unused value", () => {
+        expect(codes(check([a, { ...row("new", 100), stateCode: 0 }, b]), "error")).toEqual(["DUPLICATE_OPTION_VALUE"]);
+        expect(codes(check([{ ...a, optionValue: 105 }, b]), "error")).toEqual([]);
+    });
+});
