@@ -70,8 +70,9 @@ const useStyles = makeStyles({
     scope: {
         display: "flex",
         flexDirection: "column",
-        gap: tokens.spacingVerticalXXS,
-        marginBottom: tokens.spacingVerticalM,
+        gap: tokens.spacingVerticalS,
+        lineHeight: tokens.lineHeightBase100,
+        marginBottom: tokens.spacingVerticalL,
         overflowWrap: "anywhere",
     },
     production: {

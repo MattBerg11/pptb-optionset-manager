@@ -79,7 +79,7 @@ Nothing is written to Dataverse until you click **Review & Publish** and confirm
 
 - **Global choices**: creates a new global choice and updates the display name and description of an existing one.
 - **Options** of a global choice or a local choice column: inserts new options; updates labels, descriptions, color, external value and the hidden flag; deletes options; and changes their order. A global choice is shared, so its changes apply to everything that uses it.
-- **Status Reason columns**: adds status reasons under a chosen Status, and updates, deletes and reorders them. A status reason stays in the Status it was created under.
+- **Status Reason columns**: adds status reasons under a chosen Status, and updates (including the hidden flag), deletes and reorders them. A status reason stays in the Status it was created under: the tool refuses a save that would move one, or that would put a row's changes on another option by reusing its value.
 - **Status columns**: Dataverse fixes these values for each table, so only their labels, descriptions and default status reason can change. Managed Status columns can't be changed.
 - **Changed option values**: the option is created with the new value and the old one is deleted. Records are not updated: records that stored the old value, or a deleted option's value, keep that number, which no longer has a label.
 - **Solutions**: a solution is optional. Dataverse puts every new global choice in the Default Solution; with an unmanaged solution selected, the new choice and any choice or column you change are added to that solution too. Status changes are the exception, because the Dataverse action takes no solution.

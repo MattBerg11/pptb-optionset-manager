@@ -65,8 +65,9 @@ export const OptionRowMain = memo(function OptionRowMain({
     const colorInputRef = useRef<HTMLInputElement>(null);
     const fixedOption = statusKind === "state";
     const showDelete = rowCount > 1 && !fixedOption && !readOnly;
-    // InsertStatusValue and UpdateStateValue take no external value or hidden flag
-    const showMetadata = !hideAdvancedProperties && !statusKind && !readOnly;
+    // UpdateStateValue takes no external value or hidden flag. A status reason can be hidden (UpdateOptionValue
+    // takes IsHidden), but its external value is left alone.
+    const showMetadata = !hideAdvancedProperties && !fixedOption && !readOnly;
     const relatedChoices = fixedOption ? relatedOptions.filter((option) => option.stateCode === row.optionValue) : relatedOptions;
     const relatedValue = fixedOption ? row.defaultStatusCode : row.stateCode;
     const relatedText = relatedOptions.find((option) => option.value === relatedValue)?.label ?? relatedValue?.toString() ?? "";
@@ -114,7 +115,7 @@ export const OptionRowMain = memo(function OptionRowMain({
             {/* Reorder handle cell */}
             {reorderingEnabled && (
                 <td className={mergeClasses(styles.td, styles.dragCell)}>
-                    <Tooltip content="Drag to reorder \u00b7 Alt+\u2191/\u2193 to move with keyboard" relationship="description">
+                    <Tooltip content={"Drag to reorder \u00b7 Alt+\u2191/\u2193 to move with keyboard"} relationship="description">
                         <button className={styles.dragHandle} aria-roledescription="reorder handle" aria-label={`Reorder "${defaultLabel?.label || "option"}"; drag or use Alt+Up/Down`}>
                             <ReOrderDotsVerticalRegular />
                         </button>
@@ -286,6 +287,7 @@ export const OptionRowMain = memo(function OptionRowMain({
                             styles={styles}
                             externalKey={row.externalKey}
                             hidden={row.hidden}
+                            showExternalValue={!statusKind}
                             onExternalKeyChange={(value) => onUpdateRow(row.rowId, (current) => ({ ...current, externalKey: value }))}
                             onHiddenChange={(value) => onUpdateRow(row.rowId, (current) => ({ ...current, hidden: value }))}
                         />

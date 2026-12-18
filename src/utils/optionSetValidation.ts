@@ -9,6 +9,12 @@ import type {
   OptionSetDraft,
   ValidationIssue,
 } from "../models/optionSetModels";
+import { findStatusChanges, findValueOwnerConflicts } from "./loadedOptionGuards";
+
+function defaultLabelOf(row: OptionDraftRow, defaultLanguageCode: number): string {
+  const entry = row.labels.find((l) => l.languageCode === defaultLanguageCode && l.label.trim()) ?? row.labels.find((l) => l.label.trim());
+  return entry?.label.trim() || `value ${row.optionValue ?? "?"}`;
+}
 
 function hasLabelForLanguage(
   row: OptionDraftRow,
@@ -41,6 +47,8 @@ export function validateOptionSetDraft(
     validateBlankTranslationRows?: boolean;
     /** Option values that exist in Dataverse, in Dataverse order */
     loadedOptionValues?: ReadonlySet<number>;
+    /** Rows as loaded from Dataverse, to catch edits that would land on a different option */
+    baselineRows?: readonly OptionDraftRow[];
   },
 ): ValidationIssue[] {
   const validateBlanks = options?.validateBlankTranslationRows ?? true;
@@ -165,6 +173,49 @@ export function validateOptionSetDraft(
           fieldPath: "rows",
         });
       }
+    }
+  }
+
+  if (draft.operation === "update" && options?.baselineRows && options.baselineRows.length > 0) {
+    const baseline = options.baselineRows;
+    const rowIndex = new Map(draft.rows.map((row, index) => [row.rowId, index]));
+    // "Inactive (2)": how an option is named in these messages
+    const nameOf = (row: OptionDraftRow): string => `"${defaultLabelOf(row, draft.defaultLanguageCode)}" (${row.optionValue})`;
+    // An option deleted in the grid still exists in Dataverse until the save runs, so its value isn't free yet
+    const deletedInGrid = (loaded: OptionDraftRow): boolean => !rowIndex.has(loaded.rowId);
+    const stateName = (value: number): string => draft.relatedOptions?.find((state) => state.value === value)?.label ?? String(value);
+    const statusChanges = isStatusColumn(draft) ? findStatusChanges(draft.rows, baseline) : [];
+    // A new status reason that reuses a deleted reason's value under another Status gets one message, below
+    const reportedAsStatus = new Set(statusChanges.filter((change) => change.reusesValue).map((change) => change.rowId));
+
+    for (const conflict of findValueOwnerConflicts(draft.rows, baseline)) {
+      if (reportedAsStatus.has(conflict.rowId)) continue;
+      const index = rowIndex.get(conflict.rowId) ?? 0;
+      issues.push({
+        code: "VALUE_BELONGS_TO_OTHER_OPTION",
+        severity: "error",
+        message: deletedInGrid(conflict.owner)
+          ? `${nameOf(conflict.owner)} is still in use until its delete is saved. Use another value, or save the delete first and then change this one.`
+          : `${nameOf(conflict.owner)} is already in use, so saving would overwrite it. Use an unused value, or drag rows to change their order.`,
+        rowId: conflict.rowId,
+        fieldPath: `rows.${index}.optionValue`,
+      });
+    }
+
+    for (const change of statusChanges) {
+      const ownerRow = draft.rows[rowIndex.get(change.loaded.rowId) ?? -1];
+      // Both rows hold the value: the duplicate check already reports it
+      if (change.reusesValue && ownerRow?.optionValue === change.loaded.optionValue) continue;
+      const index = rowIndex.get(change.rowId) ?? 0;
+      const from = stateName(change.from);
+      const asReason = `${/^[aeiou]/i.test(from) ? "an" : "a"} ${from} status reason`;
+      let message = `${nameOf(change.loaded)} is ${asReason} and can't be moved to ${stateName(change.to)}. Dataverse can't change the Status of an existing status reason.`;
+      if (change.reusesValue) {
+        message = deletedInGrid(change.loaded)
+          ? `${nameOf(change.loaded)} is still in use as ${asReason} until its delete is saved. Use another value, or save the delete first and then add this one.`
+          : `${nameOf(change.loaded)} is already in use as ${asReason}. Use an unused value.`;
+      }
+      issues.push({ code: "STATUS_CHANGE_NOT_SUPPORTED", severity: "error", message, rowId: change.rowId, fieldPath: `rows.${index}.${change.reusesValue ? "optionValue" : "stateCode"}` });
     }
   }
 

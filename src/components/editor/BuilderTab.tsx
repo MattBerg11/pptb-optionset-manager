@@ -64,7 +64,11 @@ export function BuilderTab({
 }: BuilderTabProps): JSX.Element {
     const isLoaded = draft.operation === "update";
     const usesGlobalChoice = isGlobalChoiceColumn(draft);
-    const newRowIds = useMemo<ReadonlySet<string>>(() => new Set(changeSet.changes.filter((change) => change.kind === "added").map((change) => change.rowId)), [changeSet]);
+    // A renumbered loaded row counts as existing: its status reason keeps the Status it has in Dataverse
+    const newRowIds = useMemo<ReadonlySet<string>>(
+        () => new Set(changeSet.changes.filter((change) => change.kind === "added" && change.renumberedFrom === undefined).map((change) => change.rowId)),
+        [changeSet]
+    );
 
     return (
         <>
